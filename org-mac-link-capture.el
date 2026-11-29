@@ -298,17 +298,117 @@ clipboard automation performed by a handler itself."
           (user-error "Handler %s did not insert an Org link" handler))
         links))))
 
+(defun org-mac-link-capture--decode-selection (encoded)
+  "Decode and validate base64 UTF-8 JSON selection payload ENCODED.
+Return a plist with `:status', `:text', and `:html'."
+  (unless (stringp encoded)
+    (user-error "Selection payload must be a base64 string"))
+  (let ((json-null :null)
+        (json-false :false)
+        (json-object-type 'alist)
+        (json-array-type 'vector)
+        (json-key-type 'symbol))
+    (with-temp-buffer
+      (condition-case err
+          (insert (decode-coding-string (base64-decode-string encoded) 'utf-8 t))
+        (error (user-error "Invalid selection payload: %s"
+                           (error-message-string err))))
+      (goto-char (point-min))
+      (let ((value (condition-case err
+                       (prog1 (json-read)
+                         (skip-chars-forward " \t\r\n")
+                         (unless (eobp) (error "Trailing data")))
+                     (error (user-error "Invalid selection JSON: %s"
+                                        (error-message-string err))))))
+        (unless (and (listp value)
+                     (assq 'status value) (assq 'text value) (assq 'html value))
+          (user-error "Invalid selection JSON schema"))
+        (let ((status (alist-get 'status value))
+              (text (alist-get 'text value))
+              (html (alist-get 'html value))
+              (url (alist-get 'url value))
+              (title (alist-get 'title value)))
+          (unless (member status '("selected" "none" "unavailable"))
+            (user-error "Invalid selection status"))
+          (unless (stringp text)
+            (user-error "Invalid selection text"))
+          (unless (or (stringp html) (eq html :null))
+            (user-error "Invalid selection HTML"))
+          (when (and (string= status "selected")
+                     (or (not (stringp text)) (string-blank-p text)))
+            (user-error "Selected text must be nonblank"))
+          (when (and (member status '("none" "unavailable"))
+                     (or (not (string-blank-p text))
+                         (and (stringp html) (not (string-empty-p html)))))
+            (user-error "Selection status must not contain content"))
+          (when (or (assq 'url value) (assq 'title value))
+            (unless (and (stringp url) (not (string-blank-p url)) (stringp title))
+              (user-error "Invalid selection URL metadata")))
+          (list :status status :text text :html html
+                :url (unless (eq url :null) url)
+                :title (unless (eq title :null) title)))))))
+
+(defun org-mac-link-capture--selection-as-org (selection)
+  "Return validated SELECTED payload content as Org without using clipboard."
+  (let ((text (plist-get selection :text))
+        (html (plist-get selection :html)))
+    (if (and (stringp html) (not (string-empty-p html))
+             (or (string-match-p "<" html)
+                 ;; The Org writer escapes literal markup even in flat HTML.
+                 ;; Only bypass it when native text cannot acquire Org syntax.
+                 (string-match-p "[][\\\\*_+/=~|$<>]" text)
+                 (string-match-p "^[ \t]*\\(?:[#:]\\|[-+] \\|[0-9]+[.)] \\)" text))
+             (or (executable-find org-mac-link-capture-pandoc-program)
+                 (org-mac-link-capture--libxml-available-p)))
+        (org-mac-link-capture--html-to-org html)
+      text)))
+
+(defconst org-mac-link-capture--snapshot-handlers
+  '(("com.apple.Safari" org-mac-link-safari-insert-frontmost-url
+     org-mac-link-safari-get-frontmost-url org-mac-link-applescript-safari-get-frontmost-url)
+    ("com.microsoft.edgemac" org-mac-link-edge-insert-frontmost-url
+     org-mac-link-edge-get-frontmost-url org-mac-link-applescript-edge-get-frontmost-url)
+    ("com.google.Chrome" org-mac-link-chrome-insert-frontmost-url
+     org-mac-link-chrome-get-frontmost-url org-mac-link-applescript-chrome-get-frontmost-url)
+    ("org.chromium.Chromium" org-mac-link-chromium-insert-frontmost-url
+     org-mac-link-chromium-get-frontmost-url org-mac-link-applescript-chromium-get-frontmost-url)
+    ("com.brave.Browser" org-mac-link-brave-insert-frontmost-url
+     org-mac-link-brave-get-frontmost-url org-mac-link-applescript-brave-get-frontmost-url))
+  "Standard browser insertion, getter, and raw getter functions per app.")
+
+(defun org-mac-link-capture--advised-p (function)
+  "Return non-nil when FUNCTION has advice."
+  (let (advised)
+    (advice-mapc (lambda (&rest _) (setq advised t)) function)
+    advised))
+
+(defun org-mac-link-capture--snapshot-links (bundle-id handler selection)
+  "Return same-browser snapshot links when it is safe, otherwise nil."
+  (let ((chain (cdr (assoc-string bundle-id org-mac-link-capture--snapshot-handlers)))
+        (url (plist-get selection :url)))
+    (when (and url (eq handler (car chain))
+               (eq (indirect-function 'org-mac-link-do-applescript)
+                   (indirect-function 'org-mac-link--do-applescript))
+               (not (seq-some #'org-mac-link-capture--advised-p
+                              (append chain '(org-mac-link-do-applescript
+                                              org-mac-link--do-applescript
+                                              org-mac-link-paste-applescript-links)))))
+      (org-link-make-string url (plist-get selection :title)))))
+
 ;;;###autoload
-(defun org-mac-link-capture-app (bundle-id &optional app-name)
+(defun org-mac-link-capture-app (bundle-id &optional app-name selection)
   "Capture links from BUNDLE-ID or exact APP-NAME with an enabled handler.
-The identifier and name are supplied by the caller before focus changes.  The
-result is sent to `org-mac-link-capture-url-template-key'; this same URL
-template is intentionally used for every supported link source."
+The identifier and name are supplied by the caller before focus changes.
+SELECTION is an optional base64 UTF-8 JSON payload with status `selected',
+`none', or `unavailable'.  Selected content uses the selection template;
+otherwise links use `org-mac-link-capture-url-template-key'."
   (interactive "sApplication bundle identifier: ")
   (unless (or (and (stringp bundle-id) (not (string-empty-p bundle-id)))
               (and (stringp app-name) (not (string-empty-p app-name))))
     (user-error "An application bundle identifier or name is required"))
-  (let* ((key (or (and (stringp bundle-id)
+  (let* ((decoded-selection (and selection
+                                 (org-mac-link-capture--decode-selection selection)))
+         (key (or (and (stringp bundle-id)
                        (cdr (assoc-string bundle-id org-mac-link-capture-applications)))
                   (and (stringp app-name)
                        (cdr (assoc-string app-name org-mac-link-capture-application-names)))))
@@ -324,9 +424,19 @@ template is intentionally used for every supported link source."
       (user-error "No enabled org-mac-link handler for %s (key %s)" source key))
     ;; Resolve and validate before starting Org capture: failed application
     ;; automation must not leave an empty capture session behind.
-    (org-mac-link-capture--capture-string
-     (org-mac-link-capture--handler-links (nth 2 descriptor))
-     org-mac-link-capture-url-template-key)))
+    (let* ((handler (nth 2 descriptor))
+           (links (or (and decoded-selection
+                           (org-mac-link-capture--snapshot-links
+                            bundle-id handler decoded-selection))
+                      (org-mac-link-capture--handler-links handler))))
+      (if (and decoded-selection
+               (string= (plist-get decoded-selection :status) "selected"))
+          (org-mac-link-capture--capture-string
+           (concat (org-mac-link-capture--selection-as-org decoded-selection)
+                   "\n\n" links)
+           org-mac-link-capture-selection-template-key)
+        (org-mac-link-capture--capture-string
+         links org-mac-link-capture-url-template-key)))))
 
 ;;;###autoload
 (defun org-mac-link-capture-safari-url ()

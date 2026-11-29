@@ -63,6 +63,14 @@ These have been Fixed with commit 6036aac8 & MR !3
   and Edge URLs, and selected browser content with its source link
 - Add no-argument Quick Action dispatch from the frontmost app to an enabled
   handler, configurable by bundle ID with exact-name fallbacks for legacy apps
+- Probe current selected text before auto-dispatch; use the selection template
+  with its source link when available, otherwise capture the link alone
+- Read browser selections through JavaScript with an accessibility fallback;
+  report unavailable selections without misreporting that no text was selected
+- Combine app, browser URL/title, and selection probing before Emacs activation;
+  reuse the browser snapshot for unchanged built-in handlers
+- Skip Pandoc for simple selections whose HTML has no markup; retain conversion
+  for rich HTML and literal Org syntax when available
 - Read Safari's front document and Edge's active tab without changing the
   clipboard; restore clipboard contents after legacy browser URL handlers
   that use clipboard automation (best effort)

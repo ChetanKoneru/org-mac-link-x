@@ -77,8 +77,10 @@ Word handler at the front of the grab menu:
 
 For capture templates and macOS Quick Actions that call a running Emacs
 server, see [[file:README-capture.org][README-capture.org]]. Its no-argument Quick Action detects the
-frontmost app and runs the matching enabled handler; explicit modes provide a
-general capture and Safari or Edge URL and selected-content actions.
+frontmost app and runs the matching enabled handler. If it can read a current
+text selection, it captures the text and source link with the selection
+template; otherwise it captures a link. Explicit Safari and Edge selection
+modes remain available to copy formatted page selections through the clipboard.
 
 * Validation notes
 
@@ -95,7 +97,7 @@ status only indicates whether it evaluated the form successfully.
 
 #+begin_src sh
 repo=/path/to/org-mac-link
-emacsclient --eval "(progn (require 'ert) (add-to-list 'load-path \"$repo\") (load-file \"$repo/test/org-mac-link-test.el\") (load-file \"$repo/test/org-mac-link-capture-test.el\") (load-file \"$repo/test/org-mac-link-auto-test.el\") (let* ((stats (ert-run-tests-batch \"^org-mac-link-\")) (passed (ert-stats-completed-expected stats)) (failed (ert-stats-completed-unexpected stats)) (skipped (ert-stats-skipped stats))) (list :passed passed :failed failed :skipped skipped)))"
+emacsclient --eval "(progn (require 'ert) (add-to-list 'load-path \"$repo\") (load-file \"$repo/test/org-mac-link-test.el\") (load-file \"$repo/test/org-mac-link-capture-test.el\") (load-file \"$repo/test/org-mac-link-auto-test.el\") (load-file \"$repo/test/org-mac-link-selection-test.el\") (let* ((stats (ert-run-tests-batch \"^org-mac-link-\")) (passed (ert-stats-completed-expected stats)) (failed (ert-stats-completed-unexpected stats)) (skipped (ert-stats-skipped stats))) (list :passed passed :failed failed :skipped skipped)))"
 #+end_src
 
 Automated results do not establish compatibility across all macOS versions or
@@ -108,9 +110,22 @@ root, run:
 python3 -m unittest discover -s test -p 'test_capture_script.py'
 #+end_src
 
-The wrapper tests run on macOS with =zsh= and mock the macOS commands. They do
-not verify live Accessibility or Automation permissions, browsers, or the macOS
-pasteboard. They typically take about 20–30 seconds to run.
+The wrapper tests run on macOS with =zsh= and mock app interactions. One native
+JXA fixture checks argument parsing without reading any app or clipboard data.
+These tests do not verify live Accessibility or Automation permissions,
+browsers, or the macOS pasteboard. They typically take about 30 seconds to run.
+
+The selection probe has separate browser and Accessibility fixtures. With
+Node.js 18 or later, run:
+
+#+begin_src sh
+node --test test/selection-probe.test.cjs
+#+end_src
+
+Node.js is only needed for these tests, not for capture on macOS. The fixtures
+check page and input selections, HTML ranges, unavailable APIs, and focus
+changes without contacting live apps.
+
 The ERT suite always checks Pandoc's input/argument contract with a
 mock; optional Pandoc/libxml conversion checks are reported as skips when their
 required converter is unavailable, separately from passed and failed tests.

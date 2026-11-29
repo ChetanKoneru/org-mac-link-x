@@ -3,9 +3,12 @@
 =org-mac-link-capture.el= adds Org capture commands that can be triggered from
 macOS. The executable =scripts/org-mac-link-capture= calls them through
 =emacsclient=. With no mode argument it detects the frontmost app and dispatches
-to the matching =org-mac-link= handler. Explicit modes also provide a general
-capture, a Safari or Edge URL capture, and selected browser content with its
-source link.
+to the matching =org-mac-link= handler. It also checks for a current text
+selection before Emacs takes focus. When selection text is available, it uses
+the selection template and includes the source link; when no selection is
+reported or reading is unavailable, it uses the URL template. Explicit modes
+also provide a general capture, a Safari or Edge URL capture, and a user-forced
+Safari or Edge clipboard selection capture.
 
 The design follows the general workflow described in Aimé Bertrand's
 [[https://macowners.club/posts/org-capture-from-everywhere-macos/][Org capture from everywhere in macOS]]: let a macOS Quick Action call a running
@@ -18,12 +21,15 @@ illustrations; their menus and appearance may differ from current macOS.
 
 - macOS and a GUI Emacs session with =emacsclient= available.
 - Org mode and a running Emacs server.
-- User-defined Org capture templates for browser URL and selection entries.
-- For selection Quick Actions, macOS Accessibility permission for the action to
-  send Command-C, and clipboard access for Emacs.
-- Optional: Pandoc to convert copied HTML to Org markup. Without Pandoc, the
-  helper uses Emacs' libxml HTML renderer when available, or the clipboard's
-  plain-text representation.
+- User-defined Org capture templates for URL and selection entries.
+- Keep =scripts/org-mac-link-selection.js= in the same =scripts/= directory as
+  the =org-mac-link-capture= launcher.
+- macOS Automation permission for the Quick Action to control the source app
+  and Emacs. Accessibility permission is needed when selection detection uses
+  macOS accessibility or an explicit clipboard-copy mode.
+- Optional: Pandoc to convert browser selection HTML to Org. Without Pandoc,
+  Emacs uses its libxml HTML renderer when available, then falls back to
+  selected text.
 
 * Configure Emacs
 
@@ -52,21 +58,22 @@ installation. If =org-mac-link= is already installed from another source,
 remove that installation first so =:vc= can install this fork.
 
 Add capture templates whose keys match the helper settings. Auto-dispatch uses
-the URL template key for links from every app. Browser URL and selection modes
-use the corresponding URL and selection keys. For example, these templates
+the selection template when it reads selected text; otherwise it uses the URL
+template. Explicit browser URL and selection modes use their corresponding
+keys. For example, these templates
 store entries in a datetree in =~/org/notes.org=; change the target file and
 format to fit your setup:
 
 #+begin_src emacs-lisp
-(with-eval-after-load 'org-capture
-  (add-to-list 'org-capture-templates
-               '("u" "Browser URL" entry
-                 (file+olp+datetree "~/org/notes.org")
-                 "* %? %U\n%i\n"))
-  (add-to-list 'org-capture-templates
-               '("s" "Browser selection" entry
-                 (file+olp+datetree "~/org/notes.org")
-                 "* %? %U\n%i\n")))
+  (with-eval-after-load 'org-capture
+    (add-to-list 'org-capture-templates
+                 '("u" "Application link" entry
+                   (file+olp+datetree "~/org/notes.org")
+                   "* %? %U\n%i\n"))
+    (add-to-list 'org-capture-templates
+                 '("s" "Selected text with source" entry
+                   (file+olp+datetree "~/org/notes.org")
+                   "* %? %U\n%i\n")))
 #+end_src
 
 The defaults are =org-mac-link-capture-url-template-key= set to ="u"= and
@@ -107,12 +114,13 @@ it is installed elsewhere, set =ORG_MAC_LINK_EMACSCLIENT= to its absolute path
 in the Run Shell Script action before calling the repository script.
 
 For automatic dispatch, run the action while the source app is frontmost. The
-script records its bundle identifier and application name before it brings
-Emacs forward. Running it from Terminal detects Terminal and reports that no
-handler is configured for that app; it does not silently start an unrelated
-default capture. Use the explicit =default= mode for the general Org capture.
-After a successful capture, Emacs is active so you can edit the new entry.
-Selection modes copy browser text before focusing Emacs.
+script records its bundle identifier, name, and selection result before it
+brings Emacs forward. Running it from Terminal detects Terminal and reports
+that no handler is configured for that app; it does not silently start an
+unrelated default capture. Use the explicit =default= mode for a general Org
+capture. After a request is queued, Emacs is active so you can edit the entry.
+The explicit Safari and Edge selection modes copy browser text before focusing
+Emacs.
 The launcher queues the interactive capture and returns without waiting for
 template prompts. A successful launcher response means Emacs accepted the
 request; it does not mean the capture was completed or saved. Later errors are
@@ -120,12 +128,12 @@ reported in Emacs with a native notification attempt.
 
 | Mode             | Result                                                         |
 |------------------+----------------------------------------------------------------|
-| no mode or =auto=     | Detect the source app and capture a link using its mapped handler. |
+| no mode or =auto=     | Detect the source app and selection; use the selection template if text is available, otherwise capture its link with the URL template. |
 | =default=           | Start =org-mac-link-capture-default= in its own frame.              |
 | =safari-url=        | Capture Safari's front-document link with the URL template.         |
 | =edge-url=          | Capture Edge's active-tab link with the URL template.                |
-| =safari-selection=  | Copy Safari's selection and capture it with its source link.         |
-| =edge-selection=    | Copy Edge's selection and capture it with its source link.           |
+| =safari-selection=  | Copy Safari's selection and capture it with its source link (user-forced). |
+| =edge-selection=    | Copy Edge's selection and capture it with its source link (user-forced). |
 
 You can also call the Emacs commands directly: =org-mac-link-capture-default=,
 =org-mac-link-capture-app=,
@@ -141,7 +149,10 @@ enabled =org-mac-link-descriptors=. The exact application-name map
 =org-mac-link-capture-application-names= is a fallback for Together and
 qutebrowser. In both maps, the value is the existing grab-menu key. Auto mode
 uses that handler's normal behavior and captures its Org link with the URL
-template; it does not capture arbitrary selected webpage content.
+template when selection is absent or unavailable. In automatic mode, a detected
+selection uses the selection template and is combined with the handler's link.
+It detects the current text selection; stored highlights and annotations are
+not read.
 
 | Source app        | Bundle ID or name fallback                                             | Handler key | Link collected                                              |
 |-------------------+------------------------------------------------------------------------+-------------+-------------------------------------------------------------|
@@ -218,18 +229,54 @@ best effort if automation fails or is interrupted.
 
 * Permissions and selection behavior
 
-macOS may ask whether the Quick Action can control Emacs, Safari or Edge. Allow
-automation access for the apps you use. The selection modes verify that Safari
-or Edge is the frontmost app, then use System Events to send Command-C. macOS
-may require granting the action Accessibility access in Privacy & Security
-settings. The script checks that the clipboard changed after copying; if the
-app, permission, or selection is wrong, it shows a notification and stops.
+Automatic selection detection tries browser JavaScript in Safari, Edge, Chrome,
+Chromium, and Brave. If a browser script command fails, it falls back to the
+focused UI element's accessibility selected text. Other apps use the
+accessibility fallback. If detection is unavailable, the action reports that
+on stderr and continues with a link-only capture. That is distinct from an
+available report that there is no current selection. Neither route can
+guarantee access to every app's selection.
 
-Selection capture reads the copied clipboard. It prefers HTML and converts it
-to Org with Pandoc when available; without Pandoc or Emacs' libxml HTML support,
-it uses the plain-text form accompanying the copied selection. Plain-text
-clipboard content is inserted as text. Copying selection replaces the clipboard,
-so anything previously on the clipboard is overwritten. URL-only modes read
+Auto selection probing reads the current selection without sending Command-C
+and does not replace the clipboard. Only the explicit Safari/Edge selection
+modes below use the clipboard-copy path.
+
+For Safari's browser-JavaScript path, enable developer features in *Safari >
+Settings > Advanced > Show features for web developers*, then choose *Developer > Allow JavaScript from Apple
+Events*. Apple documents this option as allowing JavaScript on webpages via
+AppleScript; see [[https://developer.apple.com/documentation/safari-developer-tools/enabling-developer-features][enabling Safari developer features]] and [[https://developer.apple.com/documentation/safari-developer-tools/developer-settings][Safari developer
+settings]]. Chromium documents *View > Developer > Allow JavaScript from Apple
+Events* for Chrome ([[https://www.chromium.org/developers/applescript/][Chromium AppleScript guidance]]). Edge and other Chromium
+browsers may use the same setting name, but their menu placement can vary by
+browser and version. This browser setting is separate from the macOS Automation
+permission prompt. On current macOS, review app control under *Apple menu >
+System Settings > Privacy & Security > Automation* ([[https://support.apple.com/en-au/guide/mac-help/mchl07817563/mac][Apple Support]]). Accessibility access is
+under *Privacy & Security > Accessibility* ([[https://support.apple.com/guide/mac-help/mh43185/mac][Apple Support]]).
+
+Selection reading is best effort. Browser JavaScript reads the active document's
+current selection; selections inside frames, PDF viewers, or embedded/read-only
+controls may not be visible to that document script. Accessibility fallback
+depends on the app exposing selected text. An unavailable selection is never
+treated as proof that there is no selection: the action reports the limitation
+and captures the link only. This feature reads current selection, not saved
+highlights or annotations.
+
+Explicit =safari-selection= and =edge-selection= modes remain user-forced
+clipboard-copy paths. They verify the matching browser is frontmost, send
+Command-C, and check that the clipboard changed. They require Accessibility
+access and replace prior clipboard contents; macOS may also prompt the action
+to read the pasteboard. macOS may ask the Quick Action to control Emacs,
+browsers, or System Events.
+
+Automatic browser selection capture reads the live page selection without
+sending Command-C. It prefers selected HTML and converts it to Org with Pandoc
+when HTML markup is present and Pandoc is available; otherwise it uses
+selected text directly or Emacs' libxml HTML renderer when available.
+Accessibility selection fallback is plain text. Explicit clipboard
+selection capture reads the copied clipboard and prefers HTML, then its
+plain-text representation. Plain-text clipboard content is inserted as text.
+Copying selection replaces the clipboard, so anything previously on the
+clipboard is overwritten. URL-only modes read
 Safari's front document or Edge's active tab through AppleScript; they do not
 copy content or write to the clipboard. Firefox and qutebrowser URL handlers
 use clipboard automation as described above. If the clipboard has HTML but no
@@ -246,6 +293,29 @@ on stderr and via a notification attempt. After acknowledgement, capture errors
 are reported in Emacs and through a native notification attempt, since the
 launcher has already exited. If native notification is unavailable, the
 diagnostic remains in Emacs. Queuing is not confirmation that an entry was saved.
+
+* Performance notes
+
+Auto mode takes one JXA/AppleScript snapshot of the source app and current
+selection before activating Emacs. For an unmodified built-in browser handler,
+it reuses the snapshot's URL and title instead of querying that browser again;
+custom or advised handlers and AppleScript runners keep their normal path.
+Simple selections whose HTML has no markup go directly to selected text,
+skipping Pandoc. Rich HTML and literal Org syntax still use conversion when
+available so formatting and escaping can be retained.
+
+These stage timings are five-trial medians from one local microbenchmark. They
+are individual operation timings, not end-to-end Quick Action latency, and
+should not be added together as a runtime estimate.
+
+| Operation                         | Median   |
+|-----------------------------------+----------|
+| =osascript= process launch        | 74 ms    |
+| Frontmost app lookup              | 73 ms    |
+| Edge JavaScript fixture request   | 110 ms   |
+| Separate Edge URL query           | 128 ms   |
+| =emacsclient= request             | 57 ms    |
+| Pandoc conversion of test fixture | 423.6 ms |
 
 * Screenshots from the source article
 
