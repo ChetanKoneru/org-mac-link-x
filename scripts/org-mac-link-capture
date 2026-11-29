@@ -6,6 +6,7 @@ set -eu
 set -o pipefail
 
 osascript=${ORG_MAC_LINK_OSASCRIPT:-/usr/bin/osascript}
+script_dir=${0:A:h}
 
 notify() {
   if ! "$osascript" -e 'on run argv
@@ -25,21 +26,21 @@ mode=${1:-auto}
 case "$mode" in
   default) command='(org-mac-link-capture-default)' ;;
   auto)
-    if ! source_snapshot=$("$osascript" -l JavaScript -e 'ObjC.import("AppKit"); var app=$.NSWorkspace.sharedWorkspace.frontmostApplication; if(app.isNil()) throw new Error("No frontmost application"); var id=app.bundleIdentifier.isNil() ? "" : ObjC.unwrap(app.bundleIdentifier); var name=app.localizedName.isNil() ? "" : ObjC.unwrap(app.localizedName); id + "\n" + name;'); then
-      fail "Could not determine the frontmost application"
+    if ! source_snapshot=$("$osascript" -l JavaScript -- "$script_dir/org-mac-link-selection.js" --snapshot --activate); then
+      fail "Could not capture the frontmost application snapshot"
     fi
     [[ "$source_snapshot" = *$'\n'* ]] || fail "The frontmost application metadata was incomplete"
     source_bundle=${source_snapshot%%$'\n'*}
-    source_name=${source_snapshot#*$'\n'}
-    [[ "$source_name" != *$'\n'* ]] || fail "The frontmost application metadata was incomplete"
+    snapshot_rest=${source_snapshot#*$'\n'}
+    [[ "$snapshot_rest" = *$'\n'* ]] || fail "The frontmost application metadata was incomplete"
+    name_b64=${snapshot_rest%%$'\n'*}
+    selection_b64=${snapshot_rest#*$'\n'}
     if [[ -n "$source_bundle" && ! "$source_bundle" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
       fail "The frontmost application did not provide a valid bundle identifier"
     fi
-    [[ -n "$source_bundle" || -n "$source_name" ]] || fail "The frontmost application did not provide identifying metadata"
-    if ! name_b64=$(print -rn -- "$source_name" | /usr/bin/base64 | /usr/bin/tr -d '\n'); then
-      fail "Could not encode the frontmost application name"
-    fi
-    command="(org-mac-link-capture-app \"$source_bundle\" (decode-coding-string (base64-decode-string \"$name_b64\") 'utf-8))"
+    [[ -n "$source_bundle" || -n "$name_b64" ]] || fail "The frontmost application did not provide identifying metadata"
+    [[ "$name_b64" =~ '^[A-Za-z0-9+/]*={0,2}$' && -n "$selection_b64" && "$selection_b64" =~ '^[A-Za-z0-9+/]*={0,2}$' ]] || fail "The frontmost application snapshot encoding was invalid"
+    command="(org-mac-link-capture-app \"$source_bundle\" (decode-coding-string (base64-decode-string \"$name_b64\") 'utf-8) \"$selection_b64\")"
     ;;
   safari-url) command='(org-mac-link-capture-safari-url)' ;;
   edge-url) command='(org-mac-link-capture-edge-url)' ;;
@@ -92,7 +93,7 @@ fi
 
 [[ -n ${emacsclient:-} ]] || fail "emacsclient was not found; set ORG_MAC_LINK_EMACSCLIENT"
 
-if ! "$osascript" -e 'if application "Emacs" is running then tell application "Emacs" to activate'; then
+if [[ "$mode" != auto ]] && ! "$osascript" -e 'if application "Emacs" is running then tell application "Emacs" to activate'; then
   fail "Could not activate Emacs"
 fi
 
