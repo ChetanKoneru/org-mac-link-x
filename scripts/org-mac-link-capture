@@ -1,0 +1,128 @@
+#!/bin/zsh
+# Run from a macOS Quick Action (Run Shell Script).  Set
+# ORG_MAC_LINK_EMACSCLIENT or ORG_MAC_LINK_OSASCRIPT for nonstandard paths.
+
+set -eu
+set -o pipefail
+
+osascript=${ORG_MAC_LINK_OSASCRIPT:-/usr/bin/osascript}
+
+notify() {
+  if ! "$osascript" -e 'on run argv
+display notification (item 1 of argv) with title "org-mac-link capture"
+end run' -- "$1" >/dev/null 2>&1; then
+    print -u2 "org-mac-link capture: notification failed: $1"
+  fi
+}
+
+fail() {
+  print -u2 "org-mac-link capture: $1"
+  notify "$1"
+  exit 1
+}
+
+mode=${1:-auto}
+case "$mode" in
+  default) command='(org-mac-link-capture-default)' ;;
+  auto)
+    if ! source_snapshot=$("$osascript" -l JavaScript -e 'ObjC.import("AppKit"); var app=$.NSWorkspace.sharedWorkspace.frontmostApplication; if(app.isNil()) throw new Error("No frontmost application"); var id=app.bundleIdentifier.isNil() ? "" : ObjC.unwrap(app.bundleIdentifier); var name=app.localizedName.isNil() ? "" : ObjC.unwrap(app.localizedName); id + "\n" + name;'); then
+      fail "Could not determine the frontmost application"
+    fi
+    [[ "$source_snapshot" = *$'\n'* ]] || fail "The frontmost application metadata was incomplete"
+    source_bundle=${source_snapshot%%$'\n'*}
+    source_name=${source_snapshot#*$'\n'}
+    [[ "$source_name" != *$'\n'* ]] || fail "The frontmost application metadata was incomplete"
+    if [[ -n "$source_bundle" && ! "$source_bundle" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+      fail "The frontmost application did not provide a valid bundle identifier"
+    fi
+    [[ -n "$source_bundle" || -n "$source_name" ]] || fail "The frontmost application did not provide identifying metadata"
+    if ! name_b64=$(print -rn -- "$source_name" | /usr/bin/base64 | /usr/bin/tr -d '\n'); then
+      fail "Could not encode the frontmost application name"
+    fi
+    command="(org-mac-link-capture-app \"$source_bundle\" (decode-coding-string (base64-decode-string \"$name_b64\") 'utf-8))"
+    ;;
+  safari-url) command='(org-mac-link-capture-safari-url)' ;;
+  edge-url) command='(org-mac-link-capture-edge-url)' ;;
+  safari-selection|edge-selection)
+    expected_app=Safari
+    [[ "$mode" = edge-selection ]] && expected_app="Microsoft Edge"
+    if ! front_app=$("$osascript" -e 'tell application "System Events" to get name of first application process whose frontmost is true'); then
+      fail "Could not determine the frontmost application"
+    fi
+    [[ "$front_app" = "$expected_app" ]] || fail "Bring $expected_app to the front, select text, then try again"
+    if ! change_before=$("$osascript" -l JavaScript -e 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount'); then
+      fail "Could not read the clipboard change count"
+    fi
+    if ! "$osascript" -e 'tell application "System Events" to keystroke "c" using command down'; then
+      fail "Could not copy the selection; grant Accessibility permission"
+    fi
+    clipboard_ready=false
+    for _ in {1..10}; do
+      sleep 0.1
+      if ! change_after=$("$osascript" -l JavaScript -e 'ObjC.import("AppKit"); $.NSPasteboard.generalPasteboard.changeCount'); then
+        fail "Could not read the clipboard change count"
+      fi
+      if [[ "$change_after" != "$change_before" ]]; then
+        clipboard_ready=true
+        break
+      fi
+    done
+    [[ "$clipboard_ready" = true ]] || fail "Clipboard did not change; select text and try again"
+    if [[ "$mode" = safari-selection ]]; then
+      command='(org-mac-link-capture-safari-selection)'
+    else
+      command='(org-mac-link-capture-edge-selection)'
+    fi
+    ;;
+  *)
+    print -u2 "org-mac-link capture: Usage: $0 {auto|default|safari-url|edge-url|safari-selection|edge-selection}"
+    exit 64
+    ;;
+esac
+
+if [[ -n ${ORG_MAC_LINK_EMACSCLIENT:-} ]]; then
+  emacsclient=$ORG_MAC_LINK_EMACSCLIENT
+elif [[ -x /opt/homebrew/bin/emacsclient ]]; then
+  emacsclient=/opt/homebrew/bin/emacsclient
+elif [[ -x /usr/local/bin/emacsclient ]]; then
+  emacsclient=/usr/local/bin/emacsclient
+else
+  emacsclient=${commands[emacsclient]:-}
+fi
+
+[[ -n ${emacsclient:-} ]] || fail "emacsclient was not found; set ORG_MAC_LINK_EMACSCLIENT"
+
+if ! "$osascript" -e 'if application "Emacs" is running then tell application "Emacs" to activate'; then
+  fail "Could not activate Emacs"
+fi
+
+# The command is static except for AUTO's validated ASCII bundle identifier
+# and base64-encoded localized name.  Dispatch queues interactive capture so
+# template prompts do not keep the Quick Action waiting.
+dispatch_command="(org-mac-link-capture-dispatch (lambda () $command))"
+expression="(condition-case load-err (progn (require 'org-mac-link-capture) (condition-case capture-err (progn $dispatch_command '(org-mac-link-capture-ok)) ((error quit) (list 'org-mac-link-capture-capture-error (error-message-string capture-err))))) ((error quit) (list 'org-mac-link-capture-load-error (error-message-string load-err))))"
+diagnostics=$(mktemp -t org-mac-link-capture) || fail "Could not create a diagnostics file"
+trap 'rm -f -- "$diagnostics"' EXIT HUP INT TERM
+if ! response=$("$emacsclient" --eval "$expression" 2>"$diagnostics"); then
+  [[ ! -s "$diagnostics" ]] || {
+    print -u2 "org-mac-link capture: Emacs diagnostics:"
+    /bin/cat "$diagnostics" >&2
+  }
+  fail "Could not contact the Emacs server"
+fi
+[[ ! -s "$diagnostics" ]] || {
+  print -u2 "org-mac-link capture: Emacs diagnostics:"
+  /bin/cat "$diagnostics" >&2
+}
+case "$response" in
+  \(org-mac-link-capture-ok\)*) ;;
+  \(org-mac-link-capture-load-error\ *)
+    print -u2 "org-mac-link capture: Emacs response: $response"
+    fail "Emacs could not load org-mac-link-capture" ;;
+  \(org-mac-link-capture-capture-error\ *)
+    print -u2 "org-mac-link capture: Emacs response: $response"
+    fail "Emacs could not start the capture" ;;
+  *)
+    print -u2 "org-mac-link capture: Emacs response: $response"
+    fail "Emacs returned an unexpected capture status" ;;
+esac
