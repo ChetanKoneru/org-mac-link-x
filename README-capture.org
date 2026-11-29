@@ -27,16 +27,29 @@ illustrations; their menus and appearance may differ from current macOS.
 
 * Configure Emacs
 
-Load the main package and capture module from your Emacs init file. Start the
-server so the Quick Action can reach Emacs:
+With Emacs 30 or later, use =use-package='s built-in =:vc= support to install
+the main package and capture module from this repository. Add this to your
+Emacs init file, then start the server so the Quick Action can reach Emacs:
 
 #+begin_src emacs-lisp
-(require 'org-mac-link)
-(require 'org-mac-link-capture)
+(use-package org-mac-link
+  :ensure nil
+  :vc (:url "https://github.com/ChetanKoneru/org-mac-link-x"
+       :main-file "org-mac-link.el"
+       :rev :newest)
+  :demand t
+  :config
+  (require 'org-mac-link-capture))
+
 (require 'server)
 (unless (server-running-p)
   (server-start))
 #+end_src
+
+=:main-file= identifies the package inside the differently named repository;
+=:rev :newest= selects its latest commit. Both Lisp modules come from the same
+installation. If =org-mac-link= is already installed from another source,
+remove that installation first so =:vc= can install this fork.
 
 Add capture templates whose keys match the helper settings. Auto-dispatch uses
 the URL template key for links from every app. Browser URL and selection modes
