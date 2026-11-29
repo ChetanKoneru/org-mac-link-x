@@ -1,0 +1,256 @@
+* Capture from macOS Quick Actions
+
+=org-mac-link-capture.el= adds Org capture commands that can be triggered from
+macOS. The executable =scripts/org-mac-link-capture= calls them through
+=emacsclient=. With no mode argument it detects the frontmost app and dispatches
+to the matching =org-mac-link= handler. Explicit modes also provide a general
+capture, a Safari or Edge URL capture, and selected browser content with its
+source link.
+
+The design follows the general workflow described in Aimé Bertrand's
+[[https://macowners.club/posts/org-capture-from-everywhere-macos/][Org capture from everywhere in macOS]]: let a macOS Quick Action call a running
+Emacs server, then let Org's capture templates decide where to save the entry.
+This guide documents the helpers in this repository, not the article's sample
+code. The article screenshots are linked below as historical Monterey-era
+illustrations; their menus and appearance may differ from current macOS.
+
+* Requirements
+
+- macOS and a GUI Emacs session with =emacsclient= available.
+- Org mode and a running Emacs server.
+- User-defined Org capture templates for browser URL and selection entries.
+- For selection Quick Actions, macOS Accessibility permission for the action to
+  send Command-C, and clipboard access for Emacs.
+- Optional: Pandoc to convert copied HTML to Org markup. Without Pandoc, the
+  helper uses Emacs' libxml HTML renderer when available, or the clipboard's
+  plain-text representation.
+
+* Configure Emacs
+
+Load the main package and capture module from your Emacs init file. Start the
+server so the Quick Action can reach Emacs:
+
+#+begin_src emacs-lisp
+(require 'org-mac-link)
+(require 'org-mac-link-capture)
+(require 'server)
+(unless (server-running-p)
+  (server-start))
+#+end_src
+
+Add capture templates whose keys match the helper settings. Auto-dispatch uses
+the URL template key for links from every app. Browser URL and selection modes
+use the corresponding URL and selection keys. For example, these templates
+store entries in a datetree in =~/org/notes.org=; change the target file and
+format to fit your setup:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org-capture
+  (add-to-list 'org-capture-templates
+               '("u" "Browser URL" entry
+                 (file+olp+datetree "~/org/notes.org")
+                 "* %? %U\n%i\n"))
+  (add-to-list 'org-capture-templates
+               '("s" "Browser selection" entry
+                 (file+olp+datetree "~/org/notes.org")
+                 "* %? %U\n%i\n")))
+#+end_src
+
+The defaults are =org-mac-link-capture-url-template-key= set to ="u"= and
+=org-mac-link-capture-selection-template-key= set to ="s"=. Set these variables
+if your template keys differ. Auto and browser captures open in the current
+Emacs frame and remain open so you can edit, save, or abort the entry. They do
+not finalize a capture for you.
+
+The =org-mac-link-capture-default= command opens the default Org capture in a
+new frame. It closes only that frame when you save or abort. Its frame
+configuration is available through =org-mac-link-capture-frame-parameters=.
+
+* Install Quick Actions
+
+Create an Automator Quick Action for auto-dispatch and any explicit capture
+actions you want:
+
+1. In Automator, create a new *Quick Action* document.
+2. Set the workflow to receive *no input* in *any application*.
+3. Add the *Run Shell Script* action. Choose =/bin/zsh= and pass input to
+   standard input.
+4. Add a command using the absolute path to this repository's executable
+   script. Leave off the mode for automatic dispatch, or add a mode name from
+   the table below. Quote the script path if it contains spaces.
+5. Save the Quick Action with a clear name.
+6. Repeat for other modes as needed, then assign shortcuts in System Settings
+   under Keyboard → Keyboard Shortcuts → Services.
+
+For example, an auto-dispatch Quick Action can run the script with no arguments:
+
+#+begin_src sh
+"/Users/you/path/to/org-mac-link/scripts/org-mac-link-capture"
+#+end_src
+
+Use your actual checkout path in the action. The script looks for =emacsclient=
+in Homebrew's common Apple Silicon or Intel locations and then in its PATH. If
+it is installed elsewhere, set =ORG_MAC_LINK_EMACSCLIENT= to its absolute path
+in the Run Shell Script action before calling the repository script.
+
+For automatic dispatch, run the action while the source app is frontmost. The
+script records its bundle identifier and application name before it brings
+Emacs forward. Running it from Terminal detects Terminal and reports that no
+handler is configured for that app; it does not silently start an unrelated
+default capture. Use the explicit =default= mode for the general Org capture.
+After a successful capture, Emacs is active so you can edit the new entry.
+Selection modes copy browser text before focusing Emacs.
+The launcher queues the interactive capture and returns without waiting for
+template prompts. A successful launcher response means Emacs accepted the
+request; it does not mean the capture was completed or saved. Later errors are
+reported in Emacs with a native notification attempt.
+
+| Mode             | Result                                                         |
+|------------------+----------------------------------------------------------------|
+| no mode or =auto=     | Detect the source app and capture a link using its mapped handler. |
+| =default=           | Start =org-mac-link-capture-default= in its own frame.              |
+| =safari-url=        | Capture Safari's front-document link with the URL template.         |
+| =edge-url=          | Capture Edge's active-tab link with the URL template.                |
+| =safari-selection=  | Copy Safari's selection and capture it with its source link.         |
+| =edge-selection=    | Copy Edge's selection and capture it with its source link.           |
+
+You can also call the Emacs commands directly: =org-mac-link-capture-default=,
+=org-mac-link-capture-app=,
+=org-mac-link-capture-safari-url=, =org-mac-link-capture-edge-url=,
+=org-mac-link-capture-safari-selection=, and
+=org-mac-link-capture-edge-selection=.
+
+* Auto-dispatch map
+
+Automatic mode matches the source app's bundle identifier against
+=org-mac-link-capture-applications=, then looks up that key in the currently
+enabled =org-mac-link-descriptors=. The exact application-name map
+=org-mac-link-capture-application-names= is a fallback for Together and
+qutebrowser. In both maps, the value is the existing grab-menu key. Auto mode
+uses that handler's normal behavior and captures its Org link with the URL
+template; it does not capture arbitrary selected webpage content.
+
+| Source app        | Bundle ID or name fallback                                             | Handler key | Link collected                                              |
+|-------------------+------------------------------------------------------------------------+-------------+-------------------------------------------------------------|
+| Finder            | =com.apple.finder=                                                       | =F=           | Selected files                                              |
+| Mail              | =com.apple.mail=                                                         | =m=           | Selected messages                                           |
+| Contacts          | =com.apple.AddressBook=                                                  | =a=           | Selected contact cards                                      |
+| DEVONthink 3 / 4  | =com.devon-technologies.think3= / =com.devon-technologies.think=           | =d=           | Selected records                                            |
+| Legacy Outlook    | =com.microsoft.Outlook=                                                  | =o=           | Selected messages                                           |
+| Safari            | =com.apple.Safari=                                                       | =s=           | Front document URL                                          |
+| Firefox           | =org.mozilla.firefox=                                                    | =f=           | Front window URL                                            |
+| Google Chrome     | =com.google.Chrome=                                                      | =c=           | Active tab URL                                              |
+| Microsoft Edge    | =com.microsoft.edgemac=                                                  | =E=           | Active tab URL                                              |
+| Chromium          | =org.chromium.Chromium=                                                  | =C=           | Active tab URL                                              |
+| Brave             | =com.brave.Browser=                                                      | =b=           | Active tab URL                                              |
+| Evernote          | =com.evernote.Evernote=                                                  | =e=           | Selected note links (legacy scripting; disabled by default) |
+| Together          | exact app name =Together=; Mac App Store ID =com.reinvented.Together3.mac= | =t=           | Selected item links (legacy app; disabled by default)       |
+| Skim              | =net.sourceforge.skim-app.skim=                                          | =S=           | Selected PDF page                                           |
+| Adobe Acrobat Pro | =com.adobe.Acrobat.Pro=                                                  | =A=           | Selected PDF page                                           |
+| qutebrowser       | exact app name =qutebrowser=                                             | =q=           | Front window URL                                            |
+
+The IDs for Finder, Mail, Contacts, Safari, Chrome, Edge, and Outlook were
+checked in the installed application property lists. The browser and document
+app IDs can vary across builds or versions; where applicable, see the
+[[https://github.com/mozilla/enterprise-admin-reference/blob/main/src/content/docs/guides/policies-configuration.mdx][Mozilla Firefox policy domain]], Chromium's
+[[https://chromium.googlesource.com/playground/chromium-org-site/%2B/refs/heads/main/administrators/mac-quick-start.md][Mac quick-start]], Apple's
+[[https://github.com/apple/password-manager-resources/blob/main/quirks/web-browser-extension-distribution-information.json][browser identifier list]], DEVONthink's
+[[https://download.devontechnologies.com/download/devonthink/3.8.6/DEVONthink%20Manual.pdf][scripting manual]], the vendor forum's note on the [[https://discourse.devontechnologies.com/t/bundleid-change-for-dt-4/82917][DEVONthink 4 bundle-ID change]], Skim's
+[[https://sourceforge.net/p/skim-app/wiki/Hidden_Preferences/][bundle-ID usage]], and Reinvented Software's
+[[https://reinventedsoftware.com/blog/keep-it-for-together-users/][Together installation notes]]. DEVONthink recommends its Apple Event code
+=DNtp= in AppleScript for compatibility across releases.
+
+The Together and Evernote menu handlers are disabled by default
+(=org-mac-link-together-app-p= and =org-mac-link-evernote-app-p= are =nil=);
+enable the relevant option to include them in automatic dispatch. The Outlook
+bundle ID is shared by Legacy and New Outlook, so auto-dispatch
+cannot distinguish the UI mode. The existing Outlook handler is for Legacy
+Outlook; New Outlook is unsupported. The Together app-name fallback matches the
+app's display name, while its Mac App Store build also has a versioned app
+container identifier in the vendor's installation notes. Add a local name or
+bundle-ID mapping if your install reports a different value.
+
+Firefox maps to its normal =f= handler. Vimperator is a Firefox add-on, not a
+separate app; if you have it in an older Firefox build and enable the legacy
+handler, map =org.mozilla.firefox= to =v= explicitly. Vimperator does not work
+in current Firefox releases. The bundle-ID map can be extended for a specific
+app variant, but changing a bundle-ID mapping does not rewrite a handler's
+AppleScript target; only map variants that the handler can actually address.
+
+For example, add a custom Word handler and map that app's ID to the same menu
+key:
+
+#+begin_src emacs-lisp
+(push '("W" "ord" my-word-insert-link my-word-app-p)
+      org-mac-link-descriptors)
+(push '("com.example.Word" . "W")
+      org-mac-link-capture-applications)
+#+end_src
+
+Use an exact localized app name only when its bundle ID is unavailable or
+unstable:
+
+#+begin_src emacs-lisp
+(push '("My Legacy App" . "W")
+      org-mac-link-capture-application-names)
+#+end_src
+
+Auto-dispatch reports an error if no app map or enabled handler matches; it
+does not silently switch to a generic capture. To capture a general note, use
+the explicit =default= mode. The wrapper keeps generated links out of Emacs'
+kill ring. Safari and Edge URL-only modes read the browser URL directly and do
+not change the clipboard. Firefox and qutebrowser URL handlers temporarily use
+clipboard automation and try to restore its previous contents; restoration is
+best effort if automation fails or is interrupted.
+
+* Permissions and selection behavior
+
+macOS may ask whether the Quick Action can control Emacs, Safari or Edge. Allow
+automation access for the apps you use. The selection modes verify that Safari
+or Edge is the frontmost app, then use System Events to send Command-C. macOS
+may require granting the action Accessibility access in Privacy & Security
+settings. The script checks that the clipboard changed after copying; if the
+app, permission, or selection is wrong, it shows a notification and stops.
+
+Selection capture reads the copied clipboard. It prefers HTML and converts it
+to Org with Pandoc when available; without Pandoc or Emacs' libxml HTML support,
+it uses the plain-text form accompanying the copied selection. Plain-text
+clipboard content is inserted as text. Copying selection replaces the clipboard,
+so anything previously on the clipboard is overwritten. URL-only modes read
+Safari's front document or Edge's active tab through AppleScript; they do not
+copy content or write to the clipboard. Firefox and qutebrowser URL handlers
+use clipboard automation as described above. If the clipboard has HTML but no
+usable converter or plain-text form, capture reports an error instead of
+stripping tags.
+
+Safari must have a front document; Edge must have a front window and active tab.
+AppleScript access can trigger an Automation permission prompt. Clipboard
+reading distinguishes an AppleScript process failure, malformed or unexpected
+JSON, and an empty clipboard. Keep Emacs running with its server started. The
+Quick Action reports transport problems (missing =emacsclient= or server),
+failure to load the capture package, and failure to queue capture separately
+on stderr and via a notification attempt. After acknowledgement, capture errors
+are reported in Emacs and through a native notification attempt, since the
+launcher has already exited. If native notification is unavailable, the
+diagnostic remains in Emacs. Queuing is not confirmation that an entry was saved.
+
+* Screenshots from the source article
+
+The original article's images are linked from its website rather than copied
+into this repository. They show an earlier macOS release and may not match
+today's interface. The images are by Aimé Bertrand and appear with the article;
+consult the site for its reuse terms.
+
+- [[https://macowners.club/images/org-capture-everywhere-macos-1.png][Article image 1: capture workflow illustration]]
+- [[https://macowners.club/images/org-capture-everywhere-macos-2.png][Article image 2: Automator Quick Action]]
+- [[https://macowners.club/images/org-capture-everywhere-macos-3.png][Article image 3: macOS keyboard shortcut settings]]
+- [[https://macowners.club/images/org-capture-everywhere-macos-4.png][Article image 4: Safari URL capture]]
+- [[https://macowners.club/images/org-capture-everywhere-macos-5.png][Article image 5: Automator script action]]
+- [[https://macowners.club/images/org-capture-everywhere-macos-6.png][Article image 6: selected-content capture]]
+
+The implementation uses Emacs' =emacsclient= and Org capture facilities,
+AppleScript browser dictionaries, and macOS clipboard data. See the
+[[https://orgmode.org/manual/Capture.html][Org manual on capture]], the GNU
+[[https://www.gnu.org/software/emacs/manual/html_node/emacs/Emacs-Server.html][Emacs server manual]], Apple's
+[[https://support.apple.com/guide/automator/create-a-workflow-in-automator-aut7cac58839/mac][Automator workflow guide]] and
+[[https://support.apple.com/en-nz/guide/mac-help/mchlp2262/27/mac/27][keyboard shortcuts guide]], and the source article for background.

@@ -1,0 +1,81 @@
+* Changes and New Features in org-mac-link
+
+** Version: 1.1
+- Keywords: org, mac, hyperlink
+
+** Version: 1.2
+- Keywords: outlook
+- Author: Mike McLean <mike.mclean@pobox.com>
+
+*** Improvements
+- Add support for Microsoft Outlook for Mac as Org mode links
+
+** Version: 1.3
+- Author: Alan Schmitt <alan.schmitt@polytechnique.org>
+
+*** Improvements
+- Consistently use =org-mac-link-paste-applescript-links=
+
+** Version 1.4
+- Author: Mike McLean <mike.mclean@pobox.com>
+
+*** Improvements
+- Make the path to Microsoft Outlook a =defcustom=
+
+** Version 1.5
+- Author: Mike McLean <mike.mclean@pobox.com>
+
+*** Improvements
+- Add Support for Evernote
+
+** Version 1.6
+- Contributor: Aimé Bertrand <aime.bertrand@macowners.club>
+
+*** Improvements
+- Add Support for qutebrowser
+
+** Version 1.7
+- Contributor: Aimé Bertrand <aime.bertrand@macowners.club>
+
+*** Improvements
+- Consistently use package prefix =org-mac-link= for symbols
+
+** Version 1.8
+- Contributor: Aimé Bertrand <aime.bertrand@macowners.club>
+
+*** Fixes
+- Fix =checkdoc= errors for functions and variables
+
+** Version 1.9
+- Contributor: Aimé Bertrand <aime.bertrand@macowners.club>
+
+*** Fixes
+These have been Fixed with commit 6036aac8 & MR !3
+
+- Getting/inserting links to flagged Mail.app mails does now work
+- Getting/inserting links to flagged Outlook mails does now work (old Outlook UI ony)
+
+** Version 1.10
+
+*** Improvements
+- Add Microsoft Edge URL handler
+- Add optional Quick Action capture helpers for the default Org capture, Safari
+  and Edge URLs, and selected browser content with its source link
+- Add no-argument Quick Action dispatch from the frontmost app to an enabled
+  handler, configurable by bundle ID with exact-name fallbacks for legacy apps
+- Read Safari's front document and Edge's active tab without changing the
+  clipboard; restore clipboard contents after legacy browser URL handlers
+  that use clipboard automation (best effort)
+- Validate clipboard JSON and report process/format errors; use native text
+  data when Pandoc and libxml HTML rendering are unavailable
+- Report shell-wrapper transport, package-load, and capture errors through
+  stderr and notification attempts
+- Run AppleScript and external app openers without shell interpolation; report
+  AppleScript failures
+- Preserve selected text when a grab fails, reject an empty menu, and preserve
+  link order and descriptions containing the parser delimiter
+- Address Contacts by its app bundle ID while preserving existing
+  =addressbook:= link URIs
+- Document legacy and uncertain app compatibility, including Outlook's New UI,
+  Vimperator, Together/Keep It, Evernote, and Contacts
+- Add setup instructions in [[file:README-capture.org][README-capture.org]]

@@ -1,0 +1,134 @@
+* org-mac-link
+
+Insert Org links to the selected item or frontmost page in supported macOS apps.
+The package uses AppleScript and macOS app URL schemes, so the target application
+must be installed and grant Emacs permission to automate it when macOS asks.
+
+Install =org-mac-link.el= in your Emacs =load-path=, then add:
+
+#+begin_src emacs-lisp
+(require 'org-mac-link)
+#+end_src
+
+Run =M-x org-mac-link-get-link= to choose a source app. You can bind it in Org
+buffers, for example:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org
+  (define-key org-mode-map (kbd "C-c g") #'org-mac-link-get-link))
+#+end_src
+
+The package has been refactored to meet MELPA package-lint and checkdoc
+requirements. If you customized old symbols, review [[file:CHANGES.org][CHANGES]] and the
+[[https://gitlab.com/aimebertrand/org-mac-link][repository history]] for renamed symbols.
+
+* Application handlers
+
+These handlers are present in this version. Availability can vary by app
+version and macOS privacy permissions.
+
+- Finder :: Selected files in the frontmost Finder window.
+- Mail :: Selected messages.
+- Contacts (formerly Address Book) :: Selected contact cards. The handler
+  addresses the app by bundle ID =com.apple.AddressBook= and creates
+  =addressbook:= links. Apple's older programming guide documents that URL
+  scheme for opening records in Contacts; see [[https://developer.apple.com/library/archive/documentation/UserExperience/Conceptual/AddressBook/Tasks/URLScheme.html][Apple's guide]]. Live contact
+  selection has not been checked on every current macOS release.
+- Firefox, Safari, Microsoft Edge, Google Chrome, Chromium, Brave, qutebrowser :: The frontmost
+  page URL and title. Safari reads its front document; Edge reads its active tab.
+  For Edge, use menu key =E= or call
+  =org-mac-link-edge-get-frontmost-url= / =org-mac-link-edge-insert-frontmost-url=.
+  See [[file:README-capture.org][README-capture.org]] for Safari and Edge Quick Action workflows.
+- Together :: Legacy selected-item links. Together has been discontinued and its
+  vendor identifies [[https://reinventedsoftware.com/support/together][Keep It as its successor]]. Keep It is a separate app with its
+  own [[https://nla.reinventedsoftware.com/keepit/applescript.html][scripting interface]]; this handler does not support Keep It.
+- Skim :: Selected page in the topmost PDF.
+- Microsoft Outlook :: Selected messages in Legacy Outlook. The current Outlook
+  scripting dictionary alone does not establish that New Outlook responds to
+  these commands; this integration is for Legacy Outlook. Microsoft has decided
+  not to add AppleScript support to New Outlook. See [[https://c-command.com/spamsieve/help/end-of-support-for-lega][C-Command's
+  current integration notes]] and Microsoft's [[https://support.microsoft.com/en-us/outlook/end-of-support-for-legacy-outlook-for-mac][Legacy Outlook support timeline]];
+  support and Exchange access changes depend on license and account type.
+  New Outlook users can also open Outlook on the web in Edge and capture the
+  active browser URL with the Edge handler. This records the current page URL
+  and title; the app does not extract a durable message identifier or guarantee
+  that a URL will reopen a specific message for another user.
+- DEVONthink :: Selected items.
+- Evernote :: Legacy AppleScript-based note links. The handler depends on
+  Evernote's scripting dictionary; current vendor documentation does not confirm
+  compatibility with every current Evernote version. Its [[https://dev.evernote.com/pt-br/legacy/doc/articles/applescript][developer reference]]
+  describes the historical Mac dictionary.
+
+The Firefox/Vimperator handler is retained for old configurations, but
+Vimperator is a legacy Firefox add-on and does not work in current Firefox
+release builds. Mozilla ended support for legacy add-ons in Firefox 57; see
+[[https://wiki.mozilla.org/Add-ons/Firefox57][Mozilla's compatibility notes]].
+
+* Add a custom handler
+
+Add a handler to =org-mac-link-descriptors=. For example, this places a custom
+Word handler at the front of the grab menu:
+
+#+begin_src emacs-lisp
+(push '("W" "ord" my-word-handler t) org-mac-link-descriptors)
+#+end_src
+
+* Capture from a macOS Quick Action
+
+For capture templates and macOS Quick Actions that call a running Emacs
+server, see [[file:README-capture.org][README-capture.org]]. Its no-argument Quick Action detects the
+frontmost app and runs the matching enabled handler; explicit modes provide a
+general capture and Safari or Edge URL and selected-content actions.
+
+* Validation notes
+
+The current validation environment has Emacs 31.1 and Org 9.8.7 available. The
+package declares Emacs 27.1 as its minimum; that minimum has not been verified
+in this environment. Tests mock external apps, so they do not verify
+AppleScript behavior against a live app.
+
+With an Emacs server running, run this package's ERT tests from a shell by
+replacing the repository path below. The selector limits the run to tests whose
+names begin with =org-mac-link-=. ERT prints the run summary, and the returned
+value reports its counts. The Emacs server remains running; =emacsclient='s exit
+status only indicates whether it evaluated the form successfully.
+
+#+begin_src sh
+repo=/path/to/org-mac-link
+emacsclient --eval "(progn (require 'ert) (add-to-list 'load-path \"$repo\") (load-file \"$repo/test/org-mac-link-test.el\") (load-file \"$repo/test/org-mac-link-capture-test.el\") (load-file \"$repo/test/org-mac-link-auto-test.el\") (let* ((stats (ert-run-tests-batch \"^org-mac-link-\")) (passed (ert-stats-completed-expected stats)) (failed (ert-stats-completed-unexpected stats)) (skipped (ert-stats-skipped stats))) (list :passed passed :failed failed :skipped skipped)))"
+#+end_src
+
+Automated results do not establish compatibility across all macOS versions or
+live third-party apps.
+
+The Quick Action shell wrapper has separate mocked tests. From the repository
+root, run:
+
+#+begin_src sh
+python3 -m unittest discover -s test -p 'test_capture_script.py'
+#+end_src
+
+The wrapper tests run on macOS with =zsh= and mock the macOS commands. They do
+not verify live Accessibility or Automation permissions, browsers, or the macOS
+pasteboard. They typically take about 20–30 seconds to run.
+The ERT suite always checks Pandoc's input/argument contract with a
+mock; optional Pandoc/libxml conversion checks are reported as skips when their
+required converter is unavailable, separately from passed and failed tests.
+Skipped checks do not count as passes.
+
+* Authors
+
+Original authors:
+
+- Anthony Lander <anthony.lander@gmail.com>
+- John Wiegley <johnw@gnu.org>
+- Christopher Suckling <suckling at gmail dot com>
+- Daniil Frumin <difrumin@gmail.com>
+- Alan Schmitt <alan.schmitt@polytechnique.org>
+- Mike McLean <mike.mclean@pobox.com>
+
+* License
+
+All files in this repository are licensed under the GNU General Public License,
+either version 3 of the License, or (at your option) any later version. See
+[[file:COPYING][COPYING]].
