@@ -83,7 +83,12 @@ needed. Press =C-g= to cancel.
 
 The defaults for Org Capture are =org-mac-link-capture-url-template-key= set to ="u"= and
 =org-mac-link-capture-selection-template-key= set to ="s"=. Set these variables
-if your template keys differ. Auto and browser captures open in the current
+if your template keys differ. If the key is missing, hidden by a capture
+context, or names only a menu prefix, the helper opens Org's template chooser
+instead. Choose a template containing =%i= to receive the link and selected
+text. An =entry= template starting with =* %?\n%i\n= creates a heading with
+the cursor on its title line; the helper inserts the link before the text.
+Auto and browser captures open in the current
 Emacs frame and remain open so you can edit, save, or abort the entry. They do
 not finalize a capture for you.
 
@@ -92,6 +97,11 @@ new frame. It closes only that frame when you save or abort. Its frame
 configuration is available through =org-mac-link-capture-frame-parameters=.
 
 ** Org-roam setup
+
+HTML captures omit imported property drawers (such as =CUSTOM_ID=, =CLASS=,
+=tabindex= and =dir=) and empty headings. Headings with text and literal code
+blocks are preserved. This cleanup also applies to Org Capture, and does not
+alter native plain-text selections.
 
 Org-roam 2 is optional and loaded only when you choose =r=. It opens its normal
 node/title selection and uses your =org-roam-capture-templates=, including the

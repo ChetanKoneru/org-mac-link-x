@@ -62,6 +62,9 @@ These have been Fixed with commit 6036aac8 & MR !3
 - Choose Org Capture or Org-roam Capture on each Quick Action invocation;
   pass captured content to Org-roam templates through =%i=
 - Place source links before selected text in captured content
+- Open Org's template chooser when a configured capture key is unavailable
+- Remove imported HTML property drawers and empty headings after conversion;
+  preserve real headings and literal Org code blocks
 - Add optional Quick Action capture helpers for the default Org capture, Safari
   and Edge URLs, and selected browser content with its source link
 - Add no-argument Quick Action dispatch from the frontmost app to an enabled

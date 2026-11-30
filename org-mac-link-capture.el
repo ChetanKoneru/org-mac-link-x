@@ -177,6 +177,28 @@ Both values come directly from NSPasteboard."
           (buffer-string))
       (user-error "HTML conversion needs Pandoc or libxml; copy plain text instead"))))
 
+(defun org-mac-link-capture--clean-html-org (text)
+  "Remove HTML property drawers and empty headings from converted Org TEXT.
+Parse Org structure so examples and source blocks retain their literal text.
+This is only for HTML conversion, never native plain-text selections."
+  (with-temp-buffer
+    (insert text)
+    (delay-mode-hooks (org-mode))
+    (let (regions)
+      (org-element-map (org-element-parse-buffer) '(property-drawer headline)
+        (lambda (element)
+          (let ((begin (org-element-property :begin element)))
+            (if (eq (org-element-type element) 'property-drawer)
+                (push (cons begin (org-element-property :end element)) regions)
+              (save-excursion
+                (goto-char begin)
+                (when (looking-at "\\*+[ \t]*$")
+                  (push (cons begin (min (point-max) (1+ (line-end-position))))
+                        regions)))))))
+      (dolist (region (sort regions (lambda (a b) (> (car a) (car b)))))
+        (delete-region (car region) (cdr region))))
+    (buffer-substring-no-properties (point-min) (point-max))))
+
 (defun org-mac-link-capture--html-to-org (html)
   "Convert HTML to Org, using Pandoc without a shell when it is available."
   (let ((pandoc (executable-find org-mac-link-capture-pandoc-program)))
@@ -188,7 +210,7 @@ Both values come directly from NSPasteboard."
                          "-f" "html" "-t" "org" "--wrap=none")))
             (unless (eql 0 status)
               (error "Pandoc failed while converting clipboard HTML"))
-            (buffer-string)))
+            (org-mac-link-capture--clean-html-org (buffer-string))))
       (message "Pandoc is unavailable; capturing HTML as plain text")
       (org-mac-link-capture--html-to-text html))))
 
@@ -221,13 +243,24 @@ or passed to a shell."
       (error "Browser did not return a URL"))
     (org-link-make-string url (if (string-empty-p title) url title))))
 
+(defun org-mac-link-capture--available-org-key (key)
+  "Return KEY when it names an available capture template, otherwise nil.
+Honor Org's context filtering and reject menu prefixes as final templates."
+  (let* ((templates (org-contextualize-keys
+                     (org-capture-upgrade-templates org-capture-templates)
+                     org-capture-templates-contexts))
+         (template (assoc key templates)))
+    (when (nth 2 template) key)))
+
 (defun org-mac-link-capture--choose-capture (&optional string template-key)
   "Choose Org or Org-roam capture, optionally supplying STRING.
 TEMPLATE-KEY selects the Org capture template; Org-roam uses its own chooser.
 Both template systems receive STRING through their %i expansion."
   (pcase (read-char-choice "Capture with [o] Org Capture or [r] Org-roam Capture: "
                            '(?o ?r))
-    (?o (if string (org-capture-string string template-key) (org-capture)))
+    (?o (if string
+            (org-capture-string string (org-mac-link-capture--available-org-key template-key))
+          (org-capture)))
     (?r (unless (require 'org-roam-capture nil t)
           (user-error "Org-roam is not installed; install it or choose Org Capture"))
         (let ((org-capture-initial string))
