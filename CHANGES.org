@@ -61,6 +61,7 @@ These have been Fixed with commit 6036aac8 & MR !3
 - Add Microsoft Edge URL handler
 - Choose Org Capture or Org-roam Capture on each Quick Action invocation;
   pass captured content to Org-roam templates through =%i=
+- Place source links before selected text in captured content
 - Add optional Quick Action capture helpers for the default Org capture, Safari
   and Edge URLs, and selected browser content with its source link
 - Add no-argument Quick Action dispatch from the frontmost app to an enabled

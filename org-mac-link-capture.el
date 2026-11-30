@@ -282,7 +282,7 @@ queuing a request does not imply that its capture has succeeded or been saved."
   (let ((link (org-mac-link-capture--browser-link browser))
         (selection (org-mac-link-capture-clipboard-as-org)))
     (org-mac-link-capture--capture-string
-     (concat selection "\n\n" link)
+     (concat link "\n\n" selection)
      org-mac-link-capture-selection-template-key)))
 
 (defun org-mac-link-capture--enabled-descriptor (key)
@@ -446,8 +446,8 @@ otherwise links use `org-mac-link-capture-url-template-key'."
       (if (and decoded-selection
                (string= (plist-get decoded-selection :status) "selected"))
           (org-mac-link-capture--capture-string
-           (concat (org-mac-link-capture--selection-as-org decoded-selection)
-                   "\n\n" links)
+           (concat links "\n\n"
+                   (org-mac-link-capture--selection-as-org decoded-selection))
            org-mac-link-capture-selection-template-key)
         (org-mac-link-capture--capture-string
          links org-mac-link-capture-url-template-key)))))

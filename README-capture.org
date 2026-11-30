@@ -101,7 +101,7 @@ insert the captured content and source link. For example:
 #+begin_src emacs-lisp
 (with-eval-after-load 'org-roam-capture
   (add-to-list 'org-roam-capture-templates
-               '("w" "Captured source" plain "%?\n%i\n"
+               '("w" "Captured source" entry "* %?\n%i\n"
                  :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
                                     "#+title: ${title}\n")
                  :unnarrowed t)))
@@ -110,6 +110,12 @@ insert the captured content and source link. For example:
 Configure =org-roam-directory= as usual. The helper does not install Org-roam,
 change your templates, or finalize captures. The =u=/=s= keys above apply only
 to Org Capture; Org-roam uses its own template keys.
+
+For file-level nodes, =entry= appends a new heading by default; keep
+=:prepend= unset or nil. The template's =* %?= places the cursor on its title
+line. =%i= inserts the source link first, followed by the selected text. Remove
+any capture hook that calls =goto-char= with =point-max= if you want the cursor
+to stay on the heading.
 
 * Install Quick Actions
 
