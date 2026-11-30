@@ -4,9 +4,9 @@
 macOS. The executable =scripts/org-mac-link-capture= calls them through
 =emacsclient=. With no mode argument it detects the frontmost app and dispatches
 to the matching =org-mac-link= handler. It also checks for a current text
-selection before Emacs takes focus. When selection text is available, it uses
-the selection template and includes the source link; when no selection is
-reported or reading is unavailable, it uses the URL template. Explicit modes
+selection before Emacs takes focus. In Emacs, choose Org Capture or Org-roam
+Capture. For Org Capture, selected text uses the selection template with its
+source link; absent or unavailable text uses the URL template. Explicit modes
 also provide a general capture, a Safari or Edge URL capture, and a user-forced
 Safari or Edge clipboard selection capture.
 
@@ -76,15 +76,40 @@ format to fit your setup:
                    "* %? %U\n%i\n")))
 #+end_src
 
-The defaults are =org-mac-link-capture-url-template-key= set to ="u"= and
+Each capture asks =[o] Org Capture= or =[r] Org-roam Capture= in Emacs. This
+applies to automatic, browser URL/selection, and =default= captures. Use your
+existing Quick Action and shortcut; no new script or command-line option is
+needed. Press =C-g= to cancel.
+
+The defaults for Org Capture are =org-mac-link-capture-url-template-key= set to ="u"= and
 =org-mac-link-capture-selection-template-key= set to ="s"=. Set these variables
 if your template keys differ. Auto and browser captures open in the current
 Emacs frame and remain open so you can edit, save, or abort the entry. They do
 not finalize a capture for you.
 
-The =org-mac-link-capture-default= command opens the default Org capture in a
+The =org-mac-link-capture-default= command opens the destination choice in a
 new frame. It closes only that frame when you save or abort. Its frame
 configuration is available through =org-mac-link-capture-frame-parameters=.
+
+** Org-roam setup
+
+Org-roam 2 is optional and loaded only when you choose =r=. It opens its normal
+node/title selection and uses your =org-roam-capture-templates=, including the
+template chooser when applicable. Include =%i= in the template you choose to
+insert the captured content and source link. For example:
+
+#+begin_src emacs-lisp
+(with-eval-after-load 'org-roam-capture
+  (add-to-list 'org-roam-capture-templates
+               '("w" "Captured source" plain "%?\n%i\n"
+                 :target (file+head "%<%Y%m%d%H%M%S>-${slug}.org"
+                                    "#+title: ${title}\n")
+                 :unnarrowed t)))
+#+end_src
+
+Configure =org-roam-directory= as usual. The helper does not install Org-roam,
+change your templates, or finalize captures. The =u=/=s= keys above apply only
+to Org Capture; Org-roam uses its own template keys.
 
 * Install Quick Actions
 

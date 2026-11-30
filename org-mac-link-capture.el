@@ -24,6 +24,8 @@
 (require 'json)
 (require 'cl-lib)
 (require 'seq)
+(declare-function org-roam-capture "org-roam-capture"
+                  (&optional goto keys &key filter-fn templates info))
 
 (defgroup org-mac-link-capture nil
   "Capture helpers for org-mac-link."
@@ -219,10 +221,22 @@ or passed to a shell."
       (error "Browser did not return a URL"))
     (org-link-make-string url (if (string-empty-p title) url title))))
 
+(defun org-mac-link-capture--choose-capture (&optional string template-key)
+  "Choose Org or Org-roam capture, optionally supplying STRING.
+TEMPLATE-KEY selects the Org capture template; Org-roam uses its own chooser.
+Both template systems receive STRING through their %i expansion."
+  (pcase (read-char-choice "Capture with [o] Org Capture or [r] Org-roam Capture: "
+                           '(?o ?r))
+    (?o (if string (org-capture-string string template-key) (org-capture)))
+    (?r (unless (require 'org-roam-capture nil t)
+          (user-error "Org-roam is not installed; install it or choose Org Capture"))
+        (let ((org-capture-initial string))
+          (org-roam-capture)))))
+
 (defun org-mac-link-capture--capture-string (string template-key)
-  "Open an Org capture containing STRING using TEMPLATE-KEY.
+  "Choose a capture destination for STRING, using TEMPLATE-KEY for Org.
 The capture remains open for the user to edit, save, or abort."
-  (org-capture-string string template-key))
+  (org-mac-link-capture--choose-capture string template-key))
 
 (defun org-mac-link-capture--report-dispatch-error (err)
   "Report deferred capture error ERR in Emacs and a native notification."
@@ -483,7 +497,7 @@ otherwise links use `org-mac-link-capture-url-template-key'."
 
 ;;;###autoload
 (defun org-mac-link-capture-default ()
-  "Create an owned frame and begin the user's default Org capture.
+  "Create an owned frame and choose Org or Org-roam capture.
 Only frames created by this command are removed after finalizing or aborting.
 If frame creation or capture setup fails, the new frame is removed."
   (interactive)
@@ -493,7 +507,7 @@ If frame creation or capture setup fails, the new frame is removed."
     (condition-case err
         (with-selected-frame frame
           (delete-other-windows)
-          (org-capture)
+          (org-mac-link-capture--choose-capture)
           ;; `org-capture' may return normally when its template prompt is
           ;; aborted, or after an immediate-finish template.  Only a live
           ;; capture buffer should retain the owned frame.
